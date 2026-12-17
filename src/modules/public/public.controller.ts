@@ -23,7 +23,7 @@ export const getPublicTracking = async (req: Request, res: Response) => {
 
 export const getProcessSteps = async (req: Request, res: Response) => {
   try {
-    const showAll = req.query.all === 'true';
+    const showAll = req.query.all === 'true' && res.locals?.allowShowAll === true;
     const steps = await PublicService.getProcessSteps(showAll);
     res.send({ success: true, data: steps });
   } catch (error) {
@@ -60,7 +60,7 @@ export const updateLandingConfig = async (req: Request, res: Response) => {
 
 export const getBanners = async (req: Request, res: Response) => {
   try {
-    const showAll = req.query.all === 'true';
+    const showAll = req.query.all === 'true' && res.locals?.allowShowAll === true;
     const banners = await PublicService.getBanners(showAll);
     res.send({ success: true, data: banners });
   } catch (error) {
@@ -70,7 +70,7 @@ export const getBanners = async (req: Request, res: Response) => {
 
 export const getServices = async (req: Request, res: Response) => {
   try {
-    const showAll = req.query.all === 'true';
+    const showAll = req.query.all === 'true' && res.locals?.allowShowAll === true;
     const services = await PublicService.getServices(showAll);
     res.send({ success: true, data: services });
   } catch (error) {
@@ -80,7 +80,7 @@ export const getServices = async (req: Request, res: Response) => {
 
 export const getFeatures = async (req: Request, res: Response) => {
   try {
-    const showAll = req.query.all === 'true';
+    const showAll = req.query.all === 'true' && res.locals?.allowShowAll === true;
     const features = await PublicService.getFeatures(showAll);
     res.send({ success: true, data: features });
   } catch (error) {
@@ -90,7 +90,7 @@ export const getFeatures = async (req: Request, res: Response) => {
 
 export const getPartners = async (req: Request, res: Response) => {
   try {
-    const showAll = req.query.all === 'true';
+    const showAll = req.query.all === 'true' && res.locals?.allowShowAll === true;
     const partners = await PublicService.getPartners(showAll);
     res.send({ success: true, data: partners });
   } catch (error) {
@@ -100,7 +100,7 @@ export const getPartners = async (req: Request, res: Response) => {
 
 export const getTestimonials = async (req: Request, res: Response) => {
   try {
-    const showAll = req.query.all === 'true';
+    const showAll = req.query.all === 'true' && res.locals?.allowShowAll === true;
     const testimonials = await PublicService.getTestimonials(showAll);
     res.send({ success: true, data: testimonials });
   } catch (error) {
@@ -239,7 +239,7 @@ export const createLandingItem = async (req: Request, res: Response) => {
     }
 
     const result = await PublicService.createLandingItem(moduleName, item);
-    res.send({ success: true, data: { ...item, _id: result.insertedId } });
+    res.send({ success: true, data: { ...item, _id: result._id } });
   } catch (error: any) {
     res.status(500).send({
       success: false,
@@ -261,6 +261,9 @@ export const updateLandingItem = async (req: Request, res: Response) => {
     }
 
     const result = await PublicService.updateLandingItem(moduleName, id as string, update);
+    if ((result as any).success === false) {
+      return res.status((result as any).statusCode || 400).send(result);
+    }
     if (result.matchedCount === 0) {
       return res.status(404).send({ success: false, message: 'Not found' });
     }
@@ -278,6 +281,9 @@ export const deleteLandingItem = async (req: Request, res: Response) => {
     const { moduleName } = getModuleNameAndField(req.path);
     const { id } = req.params;
     const result = await PublicService.deleteLandingItem(moduleName, id as string);
+    if ((result as any).success === false) {
+      return res.status((result as any).statusCode || 400).send(result);
+    }
     if (result.deletedCount === 0) {
       return res.status(404).send({ success: false, message: 'Not found' });
     }

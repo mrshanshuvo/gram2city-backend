@@ -40,3 +40,17 @@ export const adminCreateUserSchema = z.object({
     role: z.enum(['user', 'admin', 'rider']),
   }),
 });
+
+export const payoutStatusSchema = z.object({
+  body: z.object({
+    status: z.enum(['approved', 'rejected']),
+  }),
+});
+
+export const merchantStatusSchema = z.object({
+  body: z
+    .object({
+      status: z.enum(['approved', 'rejected', 'suspended']),
+    })
+    .strict(),
+});

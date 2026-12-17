@@ -96,6 +96,7 @@ export interface Rider {
   vehicleType?: 'bike' | 'car' | 'mini_pickup' | 'large_pickup';
   vehicleNumber?: string;
   drivingLicense?: string;
+  assignment_version?: number;
 }
 
 export interface Merchant {
@@ -131,7 +132,10 @@ export interface Cashout {
   rider_email: string;
   rider_name?: string;
   amount: number;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'initializing' | 'pending' | 'approved' | 'rejected' | 'aborted';
+  idempotency_key?: string;
+  reservation_token?: string;
+  reservation_expires_at?: Date | null;
   requested_at: string;
   processed_at?: string;
   processed_by?: string;

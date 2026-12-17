@@ -139,6 +139,7 @@ const riderSchema = new Schema<Rider>(
     },
     vehicleNumber: { type: String },
     drivingLicense: { type: String },
+    assignment_version: { type: Number, default: 0 },
   },
   { timestamps: true, collection: 'riders' },
 );
@@ -187,12 +188,44 @@ const cashoutSchema = new Schema<Cashout>(
     rider_email: { type: String, required: true, index: true },
     rider_name: { type: String },
     amount: { type: Number, required: true },
-    status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+    status: {
+      type: String,
+      enum: ['initializing', 'pending', 'approved', 'rejected', 'aborted'],
+      default: 'pending',
+    },
+    idempotency_key: { type: String },
+    reservation_token: { type: String },
+    reservation_expires_at: { type: Date, default: null },
     requested_at: { type: String, default: () => new Date().toISOString() },
     processed_at: { type: String },
     processed_by: { type: String },
   },
   { timestamps: true, collection: 'cashouts' },
+);
+
+cashoutSchema.index(
+  { rider_email: 1 },
+  {
+    name: 'uniq_rider_initializing_cashout',
+    unique: true,
+    partialFilterExpression: { status: 'initializing' },
+  },
+);
+cashoutSchema.index(
+  { reservation_token: 1 },
+  {
+    name: 'uniq_cashout_reservation_token',
+    unique: true,
+    sparse: true,
+  },
+);
+cashoutSchema.index(
+  { rider_email: 1, idempotency_key: 1 },
+  {
+    name: 'uniq_rider_cashout_idempotency_key',
+    unique: true,
+    partialFilterExpression: { idempotency_key: { $type: 'string' } },
+  },
 );
 
 // ─── 7. Tracking Schema ──────────────────────────────────────────────────────
@@ -308,6 +341,11 @@ const faqVoteSchema = new Schema<FAQVote>(
     timestamp: { type: String, default: () => new Date().toISOString() },
   },
   { timestamps: true, collection: 'faq_votes' },
+);
+
+faqVoteSchema.index(
+  { faqId: 1, identifier: 1 },
+  { name: 'uniq_faq_vote_identifier', unique: true },
 );
 
 // ─── 15. CMS Landing Schemas ─────────────────────────────────────────────────

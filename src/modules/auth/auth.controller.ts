@@ -63,6 +63,13 @@ export const register = async (req: Request, res: Response) => {
 export const login = async (req: Request, res: Response) => {
   const { email, password } = req.body;
 
+  if (!email || !password) {
+    return res.status(401).send({
+      success: false,
+      message: 'Invalid email or password.',
+    });
+  }
+
   try {
     const user = await AuthService.getUserRecordByEmail(email);
 
@@ -86,9 +93,25 @@ export const login = async (req: Request, res: Response) => {
       }
     }
 
+    if (user.status === 'suspended') {
+      return res.status(403).send({
+        success: false,
+        message: 'Your account has been suspended. Please contact support.',
+      });
+    }
+
     if (user.password) {
       const isMatch = await AuthService.comparePassword(password, user.password);
       if (!isMatch) {
+        return res.status(401).send({
+          success: false,
+          message: 'Invalid email or password.',
+        });
+      }
+    } else {
+      try {
+        await AuthService.loginFirebaseUser(email, password);
+      } catch {
         return res.status(401).send({
           success: false,
           message: 'Invalid email or password.',
@@ -115,7 +138,7 @@ export const login = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Login Error:', error);
-    res.status(401).send({ success: false, message: 'Login failed.' });
+    res.status(500).send({ success: false, message: 'Login failed.' });
   }
 };
 
@@ -168,12 +191,25 @@ export const deleteMe = async (req: Request, res: Response) => {
   try {
     const uid = req.user?.uid;
     const email = req.user?.email;
-    if (!uid || !email) {
+    if (!email) {
       return res.status(401).send({ success: false, message: 'Unauthorized' });
     }
 
-    // 1. Delete from Firebase
-    await AuthService.deleteFirebaseUser(uid);
+    // 1. Delete from Firebase (resolve UID by verified email for backend-JWT users)
+    if (uid) {
+      await AuthService.deleteFirebaseUser(uid);
+    } else {
+      try {
+        const fbUser = await AuthService.getFirebaseUserByEmail(email);
+        if (fbUser?.uid) {
+          await AuthService.deleteFirebaseUser(fbUser.uid);
+        }
+      } catch (fbLookupErr: any) {
+        if (fbLookupErr?.code !== 'auth/user-not-found') {
+          throw fbLookupErr;
+        }
+      }
+    }
 
     // 2. Delete from MongoDB
     await AuthService.deleteUserRecord(email);

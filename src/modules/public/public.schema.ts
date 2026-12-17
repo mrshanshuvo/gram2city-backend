@@ -14,6 +14,20 @@ export const newsletterSchema = z.object({
   }),
 });
 
+export const merchantApplicationSchema = z.object({
+  body: z
+    .object({
+      businessName: z.string().trim().min(2, 'Business name is required'),
+      businessType: z.string().trim().optional(),
+      tradeLicense: z.string().trim().optional(),
+      logo: z.string().url().optional(),
+      address: z.string().trim().min(3, 'Address is required'),
+      district: z.string().trim().min(2, 'District is required'),
+      phone: z.string().trim().min(6, 'Phone number is required'),
+    })
+    .strict(),
+});
+
 export const bannerSchema = z.object({
   body: z.object({
     title: z.string().min(1, 'Title is required'),

@@ -4,6 +4,7 @@ import { SupportService } from './support.service';
 import { FAQ, Review } from './support.interface';
 import { usersCollection } from '../../db/db';
 import { uploadToCloudinary } from '../../utils/upload';
+import { parseConversationParticipants } from '../../utils/conversation';
 
 // ─── FAQS CONTROLLERS ────────────────────────────────────────────────────────
 
@@ -52,7 +53,10 @@ export const voteFAQHelpful = async (req: Request, res: Response) => {
 
     const result = await SupportService.voteFAQHelpful(id as string, identifier);
     if (!result.success) {
-      return res.status(400).send(result);
+      return res.status(result.statusCode || 400).send({
+        success: false,
+        message: result.message,
+      });
     }
     res.send(result);
   } catch (error) {
@@ -105,10 +109,21 @@ export const createFAQ = async (req: Request, res: Response) => {
 export const updateFAQ = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const updates = req.body;
-    delete updates._id;
+    const { question, answer, order, category, isActive } = req.body;
+    const updates: Partial<FAQ> = {};
+    if (question !== undefined) updates.question = question;
+    if (answer !== undefined) updates.answer = answer;
+    if (order !== undefined) updates.order = Number(order);
+    if (category !== undefined) updates.category = category;
+    if (isActive !== undefined) updates.isActive = isActive;
 
     const result = await SupportService.updateFAQ(id as string, updates);
+    if (!result.success) {
+      return res.status(result.statusCode || 400).send({
+        success: false,
+        message: result.message,
+      });
+    }
     if (result.matchedCount === 0) {
       return res.status(404).send({ success: false, message: 'FAQ not found' });
     }
@@ -122,6 +137,12 @@ export const deleteFAQ = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const result = await SupportService.deleteFAQ(id as string);
+    if (!result.success) {
+      return res.status(result.statusCode || 400).send({
+        success: false,
+        message: result.message,
+      });
+    }
     if (result.deletedCount === 0) {
       return res.status(404).send({ success: false, message: 'FAQ not found' });
     }
@@ -144,11 +165,32 @@ export const getRiderReviews = async (req: Request, res: Response) => {
 };
 
 export const submitReview = async (req: Request, res: Response) => {
-  const review = req.body as Review;
-  review.date = new Date().toISOString();
+  const userEmail = req.user?.email;
+  if (!userEmail) {
+    return res.status(401).send({ success: false, message: 'Unauthorized' });
+  }
+
+  const { rider_email, rating, comment, parcelId, parcel_id } = req.body as Review & {
+    parcel_id?: string;
+  };
+  const review: Review = {
+    rider_email,
+    rating: Number(rating),
+    comment,
+    parcelId: parcelId || parcel_id,
+    user_email: userEmail,
+    date: new Date().toISOString(),
+  };
+
   try {
     const result = await SupportService.submitReview(review);
-    res.send({ success: true, data: result });
+    if (!result.success) {
+      return res.status(result.statusCode || 400).send({
+        success: false,
+        message: result.message,
+      });
+    }
+    res.send({ success: true, data: result.data });
   } catch {
     res.status(500).send({ error: 'Failed to submit review' });
   }
@@ -215,9 +257,20 @@ export const getUnreadNotifications = async (req: Request, res: Response) => {
 };
 
 export const markNotificationRead = async (req: Request, res: Response) => {
+  const email = req.user?.email;
+  if (!email) {
+    return res.status(401).send({ success: false, message: 'Unauthorized' });
+  }
+
   const { id } = req.params;
   try {
-    const result = await SupportService.markNotificationRead(id as string);
+    const result = await SupportService.markNotificationRead(id as string, email);
+    if (!result.success) {
+      return res.status(result.statusCode || 400).send({
+        success: false,
+        message: result.message,
+      });
+    }
     res.send(result);
   } catch {
     res.status(500).send({ error: 'Failed to mark as read' });
@@ -240,10 +293,24 @@ export const markAllNotificationsRead = async (req: Request, res: Response) => {
 
 export const getChatHistory = async (req: Request, res: Response) => {
   try {
-    const { conversationId } = req.params;
-    const userEmail = req.user?.email as string;
+    const userEmail = req.user?.email;
+    if (!userEmail) {
+      return res.status(401).send({ success: false, message: 'Unauthorized' });
+    }
 
-    if (!conversationId.includes(userEmail)) {
+    const { conversationId } = req.params;
+    const participants = parseConversationParticipants(conversationId);
+    if (!participants) {
+      return res.status(400).send({
+        success: false,
+        message: 'Invalid conversation ID',
+      });
+    }
+
+    const normalizedUser = userEmail.trim().toLowerCase();
+    const isParticipant = participants.some((p) => p.trim().toLowerCase() === normalizedUser);
+
+    if (!isParticipant) {
       const user = await usersCollection.findOne({ email: userEmail });
       if (user?.role !== 'admin' && user?.role !== 'superAdmin') {
         return res.status(403).send({
@@ -260,19 +327,6 @@ export const getChatHistory = async (req: Request, res: Response) => {
   }
 };
 
-import * as fs from 'fs';
-import * as path from 'path';
-
-const logDebug = (msg: string) => {
-  try {
-    console.log(`[DEBUG] ${msg}`);
-    fs.appendFileSync(
-      path.join(__dirname, '../../../debug.log'),
-      `[${new Date().toISOString()}] ${msg}\n`,
-    );
-  } catch (err) {}
-};
-
 export const getUserConversations = async (req: Request, res: Response) => {
   try {
     const userEmail = req.user?.email as string;
@@ -280,17 +334,9 @@ export const getUserConversations = async (req: Request, res: Response) => {
     const isAdmin = user?.role === 'admin' || user?.role === 'superAdmin';
     const queryEmail = isAdmin ? 'admin@gram2city.com' : userEmail;
 
-    logDebug(
-      `getUserConversations: userEmail=${userEmail}, role=${user?.role}, queryEmail=${queryEmail}`,
-    );
-
     const conversations = await SupportService.getUserConversations(queryEmail);
-
-    logDebug(`getUserConversations results count: ${conversations.length}`);
-
     res.send({ success: true, data: conversations });
-  } catch (error: any) {
-    logDebug(`getUserConversations ERROR: ${error.message || error}`);
+  } catch {
     res.status(500).send({ success: false, message: 'Failed to fetch conversations' });
   }
 };

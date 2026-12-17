@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import {
   getPublicSettings,
@@ -26,6 +26,7 @@ import { verifyFBToken, verifyAdmin } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import {
   newsletterSchema,
+  merchantApplicationSchema,
   bannerSchema,
   serviceSchema,
   featureSchema,
@@ -89,14 +90,34 @@ const parseNestedBody = (req: any, _res: any, next: any) => {
 router.get('/public/settings', getPublicSettings);
 router.get('/public/tracking/:trackingId', getPublicTracking);
 
+export const requireAdminForShowAll = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  if (req.query.all !== 'true') {
+    return next();
+  }
+  try {
+    return await verifyFBToken(req, res, () =>
+      verifyAdmin(req, res, () => {
+        res.locals.allowShowAll = true;
+        next();
+      }),
+    );
+  } catch (err) {
+    return next(err);
+  }
+};
+
 // ─── LANDING PAGE PUBLIC ROUTES ──────────────────────────────────────────────
-router.get('/landing/process-steps', getProcessSteps);
+router.get('/landing/process-steps', requireAdminForShowAll, getProcessSteps);
 router.get('/landing/config', getLandingConfig);
-router.get('/landing/banners', getBanners);
-router.get('/landing/services', getServices);
-router.get('/landing/features', getFeatures);
-router.get('/landing/partners', getPartners);
-router.get('/landing/testimonials', getTestimonials);
+router.get('/landing/banners', requireAdminForShowAll, getBanners);
+router.get('/landing/services', requireAdminForShowAll, getServices);
+router.get('/landing/features', requireAdminForShowAll, getFeatures);
+router.get('/landing/partners', requireAdminForShowAll, getPartners);
+router.get('/landing/testimonials', requireAdminForShowAll, getTestimonials);
 router.get('/landing/stats', getStats);
 router.post('/landing/subscribe', validate(newsletterSchema), subscribeNewsletter);
 router.get('/landing/warehouses', getWarehouses);
@@ -114,7 +135,7 @@ router.patch(
 router.get('/landing/newsletter', verifyFBToken, verifyAdmin, getNewsletterSubscribers);
 
 // ─── MERCHANT ONBOARDING & PERFORMANCE ───────────────────────────────────────
-router.post('/merchants', verifyFBToken, applyMerchant);
+router.post('/merchants', verifyFBToken, validate(merchantApplicationSchema), applyMerchant);
 router.get('/merchants/me', verifyFBToken, getMerchantProfile);
 router.get('/merchants/stats', verifyFBToken, getMerchantStats);
 
