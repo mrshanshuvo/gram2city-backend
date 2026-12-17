@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { FinanceService } from './finance.service';
+import { UserModel } from '../../db/models';
 
 export const getPaymentHistory = async (req: Request, res: Response) => {
   try {
@@ -53,12 +54,38 @@ export const recordPayment = async (req: Request, res: Response) => {
 };
 
 export const getCashoutHistory = async (req: Request, res: Response) => {
-  const rider_email = req.query.rider_email as string | undefined;
-  if (!rider_email) {
+  const actorEmail = String(req.user?.email || '')
+    .trim()
+    .toLowerCase();
+  if (!actorEmail) {
+    return res.status(401).send({ success: false, message: 'Unauthorized' });
+  }
+
+  const requestedEmail = String(req.query.rider_email || '')
+    .trim()
+    .toLowerCase();
+  if (!requestedEmail) {
     return res.status(400).send({ success: false, message: 'Missing rider_email' });
   }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail)) {
+    return res.status(400).send({ success: false, message: 'Invalid rider_email' });
+  }
+
   try {
-    const result = await FinanceService.getCashoutHistory(rider_email);
+    const actor = await UserModel.findOne({ email: actorEmail }).lean();
+    if (!actor || actor.status === 'suspended') {
+      return res.status(403).send({ success: false, message: 'Forbidden' });
+    }
+
+    const isAdmin = actor.role === 'admin' || actor.role === 'superAdmin';
+    if (!isAdmin && (actor.role !== 'rider' || requestedEmail !== actorEmail)) {
+      return res.status(403).send({
+        success: false,
+        message: 'Forbidden: You can only view your own cashout history.',
+      });
+    }
+
+    const result = await FinanceService.getCashoutHistory(requestedEmail);
     res.send(result);
   } catch (err) {
     res.status(500).send({ success: false, message: 'Server error' });

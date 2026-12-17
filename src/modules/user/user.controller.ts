@@ -39,7 +39,15 @@ export const getUsersSummary = async (req: Request, res: Response) => {
 export const updateUserRole = async (req: Request, res: Response) => {
   const { email } = req.params;
   const { role } = req.body || {};
+  const requesterEmail = req.user?.email;
+  if (!requesterEmail) {
+    return res.status(401).send({ success: false, message: 'Unauthorized' });
+  }
   try {
+    const requester = await UserService.getUserByEmail(requesterEmail);
+    if (requester?.role !== 'admin' && requester?.role !== 'superAdmin') {
+      return res.status(403).send({ success: false, message: 'Forbidden' });
+    }
     const result = await UserService.updateUserRole(email as string, role);
     res.send({ success: true, modifiedCount: result.modifiedCount });
   } catch {
@@ -151,7 +159,17 @@ export const syncUser = async (req: Request, res: Response) => {
 
 export const getUserStats = async (req: Request, res: Response) => {
   const { email } = req.params;
+  const requesterEmail = req.user?.email;
+  if (!requesterEmail) {
+    return res.status(401).send({ success: false, message: 'Unauthorized' });
+  }
   try {
+    if (requesterEmail !== email) {
+      const requester = await UserService.getUserByEmail(requesterEmail);
+      if (requester?.role !== 'admin' && requester?.role !== 'superAdmin') {
+        return res.status(403).send({ success: false, message: 'Forbidden' });
+      }
+    }
     const stats = await UserService.getUserStats(email as string);
     res.send(stats);
   } catch {
@@ -161,12 +179,23 @@ export const getUserStats = async (req: Request, res: Response) => {
 
 export const getUserByEmail = async (req: Request, res: Response) => {
   const { email } = req.params;
+  const requesterEmail = req.user?.email;
+  if (!requesterEmail) {
+    return res.status(401).send({ success: false, message: 'Unauthorized' });
+  }
   try {
+    if (requesterEmail !== email) {
+      const requester = await UserService.getUserByEmail(requesterEmail);
+      if (requester?.role !== 'admin' && requester?.role !== 'superAdmin') {
+        return res.status(403).send({ success: false, message: 'Forbidden' });
+      }
+    }
     const user = await UserService.getUserByEmail(email as string);
     if (!user) {
       return res.status(404).send({ success: false, message: 'User not found' });
     }
-    res.send(user);
+    const { password: _password, ...safeUser } = user as User & { password?: string };
+    res.send(safeUser);
   } catch {
     res.status(500).send({ success: false, message: 'Internal Server Error' });
   }
@@ -278,7 +307,10 @@ export const addAddress = async (req: Request, res: Response) => {
 
 export const deleteAddress = async (req: Request, res: Response) => {
   try {
-    await UserService.deleteAddress(req.params.id as string, req.user?.email as string);
+    const result = await UserService.deleteAddress(req.params.id as string, req.user?.email as string);
+    if (result.deletedCount === 0) {
+      return res.status(404).send({ success: false, message: 'Address not found' });
+    }
     res.send({ success: true, message: 'Address deleted' });
   } catch (error) {
     res.status(500).send({ success: false, message: 'Failed to delete address' });

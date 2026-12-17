@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { ObjectId } from 'mongodb';
 import {
   FAQModel,
@@ -6,6 +7,7 @@ import {
   FeedbackModel,
   NotificationModel,
   MessageModel,
+  ParcelModel,
 } from '../../db/models';
 import { FAQ, Review, Feedback, Notification, ChatMessage } from './support.interface';
 
@@ -35,34 +37,84 @@ export class SupportService {
   }
 
   static async voteFAQHelpful(faqId: string, identifier: string) {
-    const existingVote = await FAQVoteModel.findOne({
-      faqId: new ObjectId(faqId),
-      identifier,
-    }).lean();
-
-    if (existingVote) {
-      return {
-        success: false,
-        message: 'You have already voted for this question.',
-      };
+    if (!ObjectId.isValid(String(faqId))) {
+      return { success: false, statusCode: 400, message: 'Invalid FAQ ID' };
     }
 
-    await FAQVoteModel.create({
-      faqId: new ObjectId(faqId),
-      identifier,
-      timestamp: new Date().toISOString(),
-    });
-
-    const result = await FAQModel.updateOne(
-      { _id: new ObjectId(faqId) },
-      { $inc: { helpfulCount: 1 } },
-    );
-
-    if (result.matchedCount === 0) {
-      return { success: false, message: 'FAQ not found' };
+    const normalizedIdentifier = String(identifier).trim().toLowerCase();
+    if (!normalizedIdentifier) {
+      return { success: false, statusCode: 400, message: 'Invalid voter identifier' };
     }
 
-    return { success: true, message: 'Thank you for your feedback!' };
+    const faqObjectId = new ObjectId(String(faqId));
+    const session = await mongoose.startSession();
+    let outcome: { success: boolean; statusCode?: number; message: string } = {
+      success: false,
+      statusCode: 500,
+      message: 'Failed to process feedback',
+    };
+
+    try {
+      await session.withTransaction(async () => {
+        const existingFaq = await FAQModel.findOne({ _id: faqObjectId }).session(session).lean();
+        if (!existingFaq) {
+          outcome = { success: false, statusCode: 404, message: 'FAQ not found' };
+          return;
+        }
+
+        const existingVote = await FAQVoteModel.findOne({
+          faqId: faqObjectId,
+          identifier: normalizedIdentifier,
+        })
+          .session(session)
+          .lean();
+
+        if (existingVote) {
+          outcome = {
+            success: false,
+            statusCode: 409,
+            message: 'You have already voted for this question.',
+          };
+          return;
+        }
+
+        await FAQVoteModel.create(
+          [
+            {
+              faqId: faqObjectId,
+              identifier: normalizedIdentifier,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          { session },
+        );
+
+        const result = await FAQModel.updateOne(
+          { _id: faqObjectId },
+          { $inc: { helpfulCount: 1 } },
+          { session },
+        );
+
+        if (result.matchedCount === 0) {
+          throw new Error('FAQ not found during vote transaction');
+        }
+
+        outcome = { success: true, message: 'Thank you for your feedback!' };
+      });
+
+      return outcome;
+    } catch (err: unknown) {
+      if ((err as { code?: number })?.code === 11000) {
+        return {
+          success: false,
+          statusCode: 409,
+          message: 'You have already voted for this question.',
+        };
+      }
+      throw err;
+    } finally {
+      await session.endSession();
+    }
   }
 
   static async getFAQCategories(): Promise<string[]> {
@@ -78,11 +130,19 @@ export class SupportService {
   }
 
   static async updateFAQ(faqId: string, updates: Partial<FAQ>) {
-    return FAQModel.updateOne({ _id: new ObjectId(faqId) }, { $set: updates });
+    if (!ObjectId.isValid(String(faqId))) {
+      return { success: false, statusCode: 400, message: 'Invalid FAQ ID', matchedCount: 0 };
+    }
+    const result = await FAQModel.updateOne({ _id: new ObjectId(String(faqId)) }, { $set: updates });
+    return { success: true, matchedCount: result.matchedCount };
   }
 
   static async deleteFAQ(faqId: string) {
-    return FAQModel.deleteOne({ _id: new ObjectId(faqId) });
+    if (!ObjectId.isValid(String(faqId))) {
+      return { success: false, statusCode: 400, message: 'Invalid FAQ ID', deletedCount: 0 };
+    }
+    const result = await FAQModel.deleteOne({ _id: new ObjectId(String(faqId)) });
+    return { success: true, deletedCount: result.deletedCount };
   }
 
   // Reviews
@@ -93,7 +153,30 @@ export class SupportService {
   }
 
   static async submitReview(review: Review) {
-    return ReviewModel.create(review);
+    const parcelFilter: Record<string, unknown> = {
+      created_by: review.user_email,
+      assigned_rider_email: review.rider_email,
+      delivery_status: 'delivered',
+    };
+
+    if (review.parcelId) {
+      if (!ObjectId.isValid(String(review.parcelId))) {
+        return { success: false, statusCode: 400, message: 'Invalid parcel ID' };
+      }
+      parcelFilter._id = new ObjectId(String(review.parcelId));
+    }
+
+    const deliveredParcel = await ParcelModel.findOne(parcelFilter).lean();
+    if (!deliveredParcel) {
+      return {
+        success: false,
+        statusCode: 403,
+        message: 'You can only review a rider who delivered your parcel.',
+      };
+    }
+
+    const created = await ReviewModel.create(review);
+    return { success: true, data: created };
   }
 
   // Feedback
@@ -125,8 +208,21 @@ export class SupportService {
       .lean() as unknown as Notification[];
   }
 
-  static async markNotificationRead(id: string) {
-    return NotificationModel.updateOne({ _id: new ObjectId(id) }, { $set: { isRead: true } });
+  static async markNotificationRead(id: string, email: string) {
+    if (!ObjectId.isValid(String(id))) {
+      return { success: false, statusCode: 400, message: 'Invalid notification ID' };
+    }
+
+    const result = await NotificationModel.updateOne(
+      { _id: new ObjectId(String(id)), email },
+      { $set: { isRead: true } },
+    );
+
+    if (result.matchedCount === 0) {
+      return { success: false, statusCode: 404, message: 'Notification not found' };
+    }
+
+    return { success: true, modifiedCount: result.modifiedCount };
   }
 
   static async markAllNotificationsRead(email: string) {

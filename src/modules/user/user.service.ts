@@ -4,7 +4,8 @@ import { User, Avatar, UserStats, Address } from './user.interface';
 
 export class UserService {
   static async searchUsers(emailQuery: string): Promise<User[]> {
-    return UserModel.find({ email: { $regex: emailQuery, $options: 'i' } })
+    const escapedQuery = emailQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return UserModel.find({ email: { $regex: escapedQuery, $options: 'i' } })
       .select('email createdAt role name photoURL')
       .limit(10)
       .lean() as unknown as User[];

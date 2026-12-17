@@ -18,3 +18,9 @@ export const updateProfileSchema = z.object({
     address: z.string().min(5, 'Address must be at least 5 characters').optional(),
   }),
 });
+
+export const updateUserRoleSchema = z.object({
+  body: z.object({
+    role: z.enum(['user', 'admin', 'rider', 'merchant', 'superAdmin']),
+  }),
+});

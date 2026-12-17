@@ -101,51 +101,73 @@ export class ParcelService {
     return ParcelModel.deleteOne({ _id: new ObjectId(String(id)) });
   }
 
-  static async markPicked(id: string) {
-    const result = await ParcelModel.updateOne(
-      { _id: new ObjectId(String(id)) },
-      {
-        $set: {
-          delivery_status: 'on_the_way',
-          picked_at: new Date().toISOString(),
-        },
-      },
-    );
+  static async markPicked(id: string, riderScope?: { email: string; riderId?: ObjectId }) {
+    const filter: any = {
+      _id: new ObjectId(String(id)),
+      delivery_status: 'assigned',
+    };
+    if (riderScope) {
+      const orConditions: any[] = [{ assigned_rider_email: riderScope.email }];
+      if (riderScope.riderId) {
+        orConditions.push({ assigned_rider_id: riderScope.riderId });
+      }
+      filter.$or = orConditions;
+    }
 
-    const parcel = await this.getParcelById(id);
-    if (parcel) {
-      await TrackingModel.create({
-        trackingId: parcel.trackingId,
-        status: 'on_the_way',
-        details: 'Parcel has been picked up and is on the way.',
-        location: 'Pickup Point',
-        time: new Date().toISOString(),
-      });
+    const result = await ParcelModel.updateOne(filter, {
+      $set: {
+        delivery_status: 'on_the_way',
+        picked_at: new Date().toISOString(),
+      },
+    });
+
+    if (result.modifiedCount > 0) {
+      const parcel = await this.getParcelById(id);
+      if (parcel) {
+        await TrackingModel.create({
+          trackingId: parcel.trackingId,
+          status: 'on_the_way',
+          details: 'Parcel has been picked up and is on the way.',
+          location: 'Pickup Point',
+          time: new Date().toISOString(),
+        });
+      }
     }
 
     return result;
   }
 
-  static async markDelivered(id: string) {
-    const result = await ParcelModel.updateOne(
-      { _id: new ObjectId(String(id)) },
-      {
-        $set: {
-          delivery_status: 'delivered',
-          delivered_at: new Date().toISOString(),
-        },
-      },
-    );
+  static async markDelivered(id: string, riderScope?: { email: string; riderId?: ObjectId }) {
+    const filter: any = {
+      _id: new ObjectId(String(id)),
+      delivery_status: 'on_the_way',
+    };
+    if (riderScope) {
+      const orConditions: any[] = [{ assigned_rider_email: riderScope.email }];
+      if (riderScope.riderId) {
+        orConditions.push({ assigned_rider_id: riderScope.riderId });
+      }
+      filter.$or = orConditions;
+    }
 
-    const parcel = await this.getParcelById(id);
-    if (parcel) {
-      await TrackingModel.create({
-        trackingId: parcel.trackingId,
-        status: 'delivered',
-        details: 'Parcel has been successfully delivered to the recipient.',
-        location: parcel.receiverDistrict || 'Destination',
-        time: new Date().toISOString(),
-      });
+    const result = await ParcelModel.updateOne(filter, {
+      $set: {
+        delivery_status: 'delivered',
+        delivered_at: new Date().toISOString(),
+      },
+    });
+
+    if (result.modifiedCount > 0) {
+      const parcel = await this.getParcelById(id);
+      if (parcel) {
+        await TrackingModel.create({
+          trackingId: parcel.trackingId,
+          status: 'delivered',
+          details: 'Parcel has been successfully delivered to the recipient.',
+          location: parcel.receiverDistrict || 'Destination',
+          time: new Date().toISOString(),
+        });
+      }
     }
 
     return result;

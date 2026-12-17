@@ -20,3 +20,28 @@ export const updateRiderStatusSchema = z.object({
     status: z.enum(['pending', 'approved', 'rejected']),
   }),
 });
+
+export const updateParcelDeliveryStatusSchema = z.object({
+  body: z.object({
+    delivery_status: z.enum(['on_the_way', 'delivered']),
+  }),
+});
+
+export const requestPayoutSchema = z.object({
+  headers: z.object({
+    'idempotency-key': z
+      .string({ message: 'Idempotency-Key header is required' })
+      .trim()
+      .min(8, 'Idempotency-Key must be at least 8 characters')
+      .max(128, 'Idempotency-Key must be at most 128 characters'),
+  }),
+  body: z.object({
+    amount: z
+      .number({ message: 'Amount must be a number' })
+      .finite('Amount must be a finite number')
+      .min(500, 'Minimum payout is 500 BDT.')
+      .refine((val) => Math.abs(val * 100 - Math.round(val * 100)) < 1e-9, {
+        message: 'Amount must have at most 2 decimal places',
+      }),
+  }),
+});

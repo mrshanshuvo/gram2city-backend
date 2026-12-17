@@ -1,13 +1,15 @@
 node_modules
 dist
+coverage/
 firebase_admin.json
 .vercel
-.gitignore
 walkthrough.md
 logs.txt
 *.log
 
-*.env
+.env
+.env.*
+!.env.example
 
 # Editor & Attack Vector Defense
 config.bat

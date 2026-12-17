@@ -22,6 +22,8 @@ import {
   announceSchema,
   userStatusSchema,
   assignRiderSchema,
+  payoutStatusSchema,
+  merchantStatusSchema,
 } from './admin.schema';
 
 const router = Router();
@@ -39,10 +41,10 @@ router.patch('/users/:email/status', validate(userStatusSchema), updateUserStatu
 router.get('/all-parcels', getAllParcels);
 router.patch('/parcels/:id/assign', validate(assignRiderSchema), assignRider);
 router.get('/merchants', getMerchants);
-router.patch('/merchants/:id/status', updateMerchantStatus);
+router.patch('/merchants/:id/status', validate(merchantStatusSchema), updateMerchantStatus);
 router.get('/fleet', getFleet);
 router.get('/payouts', getPayouts);
-router.patch('/payouts/:id/status', updatePayoutStatus);
+router.patch('/payouts/:id/status', validate(payoutStatusSchema), updatePayoutStatus);
 
 export default router;
 

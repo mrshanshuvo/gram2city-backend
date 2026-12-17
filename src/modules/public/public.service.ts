@@ -39,7 +39,16 @@ const modelMap: { [key: string]: any } = {
 export class PublicService {
   // Public general endpoints
   static async getPublicSettings() {
-    return SettingsModel.findOne({}).lean();
+    return SettingsModel.findOne(
+      {},
+      {
+        _id: 0,
+        base_delivery_fee: 1,
+        cost_per_kg: 1,
+        rider_commission_percentage: 1,
+        updated_at: 1,
+      },
+    ).lean();
   }
 
   static async getPublicTracking(trackingId: string) {
@@ -128,10 +137,11 @@ export class PublicService {
     const query: any = {};
 
     if (filter.search) {
+      const escapedSearch = String(filter.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       query.$or = [
-        { district: { $regex: filter.search, $options: 'i' } },
-        { city: { $regex: filter.search, $options: 'i' } },
-        { region: { $regex: filter.search, $options: 'i' } },
+        { district: { $regex: escapedSearch, $options: 'i' } },
+        { city: { $regex: escapedSearch, $options: 'i' } },
+        { region: { $regex: escapedSearch, $options: 'i' } },
       ];
     }
 
@@ -221,7 +231,7 @@ export class PublicService {
   }
 
   // Generic landing CRUD helpers
-  static async createLandingItem(name: string, item: any) {
+  static async createLandingItem(name: string, item: any): Promise<{ _id?: unknown }> {
     const MModel = modelMap[name];
     if (!MModel) throw new Error(`Model not found for: ${name}`);
 
@@ -235,13 +245,21 @@ export class PublicService {
     const MModel = modelMap[name];
     if (!MModel) throw new Error(`Model not found for: ${name}`);
 
-    return MModel.updateOne({ _id: new ObjectId(id) }, { $set: update });
+    if (!ObjectId.isValid(String(id))) {
+      return { success: false, statusCode: 400, message: 'Invalid item ID', matchedCount: 0 };
+    }
+
+    return MModel.updateOne({ _id: new ObjectId(String(id)) }, { $set: update });
   }
 
   static async deleteLandingItem(name: string, id: string) {
     const MModel = modelMap[name];
     if (!MModel) throw new Error(`Model not found for: ${name}`);
 
-    return MModel.deleteOne({ _id: new ObjectId(id) });
+    if (!ObjectId.isValid(String(id))) {
+      return { success: false, statusCode: 400, message: 'Invalid item ID', deletedCount: 0 };
+    }
+
+    return MModel.deleteOne({ _id: new ObjectId(String(id)) });
   }
 }

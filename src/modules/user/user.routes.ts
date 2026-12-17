@@ -18,9 +18,9 @@ import {
   addAddress,
   deleteAddress,
 } from './user.controller';
-import { verifyFBToken, verifyAdmin } from '../../middleware/auth';
+import { verifyFBToken, verifyAdmin, verifyOnboardingToken } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
-import { registerUserSchema, updateProfileSchema } from './user.schema';
+import { registerUserSchema, updateProfileSchema, updateUserRoleSchema } from './user.schema';
 
 const router = Router();
 
@@ -28,10 +28,16 @@ const router = Router();
 router.get('/users/search', verifyFBToken, verifyAdmin, searchUsers);
 router.get('/users/staff', verifyFBToken, verifyAdmin, getStaffList);
 router.get('/users/summary', verifyFBToken, verifyAdmin, getUsersSummary);
-router.patch('/users/:email/role', verifyFBToken, verifyAdmin, updateUserRole);
+router.patch(
+  '/users/:email/role',
+  verifyFBToken,
+  verifyAdmin,
+  validate(updateUserRoleSchema),
+  updateUserRole,
+);
 router.patch('/users/:email', verifyFBToken, validate(updateProfileSchema), updateUserProfile);
-router.post('/users', verifyFBToken, validate(registerUserSchema), registerUser);
-router.post('/users/sync', verifyFBToken, syncUser);
+router.post('/users', verifyOnboardingToken, validate(registerUserSchema), registerUser);
+router.post('/users/sync', verifyOnboardingToken, syncUser);
 router.get('/user/stats/:email', verifyFBToken, getUserStats);
 router.get('/users/:email', verifyFBToken, getUserByEmail);
 

@@ -58,11 +58,11 @@ export const updateUserStatus = async (req: Request, res: Response) => {
   const email = req.params.email as string;
   const { status } = req.body;
   try {
-    await AdminService.updateUserStatus(email, status, req.user?.email as string);
-    res.send({
-      success: true,
-      message: `User account ${status} successfully.`,
-    });
+    const result = await AdminService.updateUserStatus(email, status, req.user?.email as string);
+    if (!result.success) {
+      return res.status(result.statusCode || 400).send(result);
+    }
+    res.send(result);
   } catch (error) {
     res.status(500).send({ success: false, message: 'Failed to update user status' });
   }
@@ -113,7 +113,7 @@ export const assignRider = async (req: Request, res: Response) => {
       req.user?.email as string,
     );
     if (!result.success) {
-      return res.status(400).send(result);
+      return res.status(result.statusCode || 400).send(result);
     }
     res.send(result);
   } catch (error) {
@@ -142,7 +142,7 @@ export const updateMerchantStatus = async (req: Request, res: Response) => {
       req.user?.email as string,
     );
     if (!result.success) {
-      return res.status(404).send(result);
+      return res.status(result.statusCode || 400).send(result);
     }
     res.send(result);
   } catch (error) {
@@ -179,7 +179,7 @@ export const updatePayoutStatus = async (req: Request, res: Response) => {
       req.user?.email as string,
     );
     if (!result.success) {
-      return res.status(404).send(result);
+      return res.status(result.statusCode || 400).send(result);
     }
     res.send(result);
   } catch (error) {

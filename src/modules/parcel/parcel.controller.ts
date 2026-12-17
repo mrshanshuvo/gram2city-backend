@@ -4,6 +4,7 @@ import { ParcelService } from './parcel.service';
 import { Parcel } from './parcel.interface';
 import { io } from '../../socket/socket';
 import { uploadToCloudinary } from '../../utils/upload';
+import { usersCollection, ridersCollection, merchantsCollection } from '../../db/db';
 
 export const getMyParcels = async (req: Request, res: Response) => {
   try {
@@ -126,14 +127,21 @@ export const getParcelById = async (req: Request, res: Response) => {
     const { id } = req.params;
     const email = req.user?.email as string;
 
+    if (!ObjectId.isValid(String(id))) {
+      return res.status(400).send({ success: false, message: 'Invalid parcel ID.' });
+    }
+
     const parcel = await ParcelService.getParcelById(id as string);
 
     if (!parcel) {
       return res.status(404).send({ success: false, message: 'Parcel not found.' });
     }
 
-    if (parcel.created_by !== email && (req.user as any).role !== 'admin') {
-      return res.status(403).send({ success: false, message: 'Unauthorized access.' });
+    if (parcel.created_by !== email) {
+      const currentUser = await usersCollection.findOne({ email });
+      if (currentUser?.role !== 'admin') {
+        return res.status(403).send({ success: false, message: 'Unauthorized access.' });
+      }
     }
 
     res.send({ success: true, data: parcel });
@@ -147,6 +155,10 @@ export const updateParcel = async (req: Request, res: Response) => {
     const { id } = req.params;
     const email = req.user?.email as string;
     const updateData = req.body;
+
+    if (!ObjectId.isValid(String(id))) {
+      return res.status(400).send({ success: false, message: 'Invalid parcel ID.' });
+    }
 
     const parcel = await ParcelService.getParcelById(id as string);
 
@@ -194,6 +206,10 @@ export const deleteParcel = async (req: Request, res: Response) => {
     const { id } = req.params;
     const email = req.user?.email as string;
 
+    if (!ObjectId.isValid(String(id))) {
+      return res.status(400).send({ success: false, message: 'Invalid parcel ID.' });
+    }
+
     const parcel = await ParcelService.getParcelById(id as string);
 
     if (!parcel) return res.status(404).send({ success: false, message: 'Parcel not found.' });
@@ -219,13 +235,82 @@ export const deleteParcel = async (req: Request, res: Response) => {
   }
 };
 
+const ALLOWED_VEHICLES = ['bike', 'car', 'mini_pickup', 'large_pickup'] as const;
+
+const authorizeRiderOrAdminParcelAction = async (
+  id: string,
+  email: string | undefined,
+  expectedStatus: 'assigned' | 'on_the_way',
+): Promise<
+  | { error: { status: number; message: string }; riderScope?: never }
+  | { error: null; riderScope?: { email: string; riderId?: ObjectId } }
+> => {
+  if (!email) {
+    return { error: { status: 401, message: 'Unauthorized' } };
+  }
+
+  const currentUser = await usersCollection.findOne({ email });
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'superAdmin';
+  if (!currentUser || (currentUser.role !== 'rider' && !isAdmin)) {
+    return { error: { status: 403, message: 'Forbidden: Rider or admin access required.' } };
+  }
+
+  if (!ObjectId.isValid(String(id))) {
+    return { error: { status: 400, message: 'Invalid parcel ID.' } };
+  }
+
+  const parcel = await ParcelService.getParcelById(id);
+  if (!parcel) {
+    return { error: { status: 404, message: 'Parcel not found' } };
+  }
+
+  let riderScope: { email: string; riderId?: ObjectId } | undefined;
+  if (currentUser.role === 'rider') {
+    const riderProfile = await ridersCollection.findOne({ email });
+    const matchesEmail = parcel.assigned_rider_email === email;
+    const matchesId =
+      Boolean(riderProfile?._id) &&
+      Boolean(parcel.assigned_rider_id) &&
+      String(parcel.assigned_rider_id) === String(riderProfile?._id);
+
+    if (!matchesEmail && !matchesId) {
+      return { error: { status: 403, message: 'Forbidden: Parcel is not assigned to you.' } };
+    }
+    riderScope = {
+      email,
+      riderId: riderProfile?._id as ObjectId | undefined,
+    };
+  }
+
+  if (parcel.delivery_status !== expectedStatus) {
+    return {
+      error: {
+        status: 400,
+        message: `Invalid parcel status transition from '${parcel.delivery_status || 'unknown'}'.`,
+      },
+    };
+  }
+
+  return { error: null, riderScope };
+};
+
 export const markPicked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const result = await ParcelService.markPicked(id as string);
+    const email = req.user?.email;
+
+    const auth = await authorizeRiderOrAdminParcelAction(id as string, email, 'assigned');
+    if (auth.error) {
+      return res.status(auth.error.status).send({ success: false, message: auth.error.message });
+    }
+
+    const result = await ParcelService.markPicked(id as string, auth.riderScope);
 
     if (result.modifiedCount === 0) {
-      return res.status(404).send({ success: false, message: 'Parcel not found' });
+      return res.status(409).send({
+        success: false,
+        message: 'Parcel status or assignment changed concurrently.',
+      });
     }
 
     res.send({ success: true, message: 'Parcel picked up successfully.' });
@@ -236,38 +321,126 @@ export const markPicked = async (req: Request, res: Response) => {
 
 export const bulkIngestParcels = async (req: Request, res: Response) => {
   try {
+    const email = req.user?.email;
+    if (!email) {
+      return res.status(401).send({ success: false, message: 'Unauthorized' });
+    }
+
+    const currentUser = await usersCollection.findOne({ email });
+    const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'superAdmin';
+    if (!currentUser || (currentUser.role !== 'merchant' && !isAdmin)) {
+      return res.status(403).send({
+        success: false,
+        message: 'Forbidden: Merchant or admin access required.',
+      });
+    }
+
     const { parcels, merchantId } = req.body;
-    if (!Array.isArray(parcels))
+    if (!Array.isArray(parcels) || parcels.length === 0) {
       return res.status(400).send({ success: false, message: 'Invalid data format' });
+    }
 
-    const newParcels = parcels.map(
-      (p: any) =>
-        ({
-          trackingId: `G2C-B-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-          parcelName: p.parcelName || 'Bulk Item',
-          parcelType: p.parcelType || 'Package',
-          created_by: req.user?.email as string,
-          creation_date: new Date().toISOString(),
-          createdAt: new Date().toISOString(),
-          weight: Number(p.weight) || 1,
-          parcelWeight: Number(p.weight) || 1,
-          receiverName: p.receiverName,
-          receiverPhone: p.receiverPhone,
-          receiverPhoneNumber: p.receiverPhone,
-          deliveryAddress: p.deliveryAddress,
-          receiverDistrict: p.receiverDistrict,
-          receiverRegion: p.receiverDistrict,
-          senderName: req.user?.name || 'Merchant',
-          senderPhone: p.senderPhone || '',
-          cost: Number(p.cost) || 50,
-          payment_status: 'unpaid' as const,
-          delivery_status: 'pending' as const,
-          merchantId: merchantId ? new ObjectId(String(merchantId)) : undefined,
-          codAmount: Number(p.codAmount) || 0,
-        }) as Parcel,
-    );
+    let resolvedMerchantId: ObjectId | undefined;
+    if (currentUser.role === 'merchant') {
+      const merchantProfile = await merchantsCollection.findOne({ email });
+      if (!merchantProfile) {
+        return res.status(403).send({
+          success: false,
+          message: 'Forbidden: Merchant profile not found.',
+        });
+      }
+      if (merchantId) {
+        if (!ObjectId.isValid(String(merchantId))) {
+          return res.status(400).send({ success: false, message: 'Invalid merchant ID.' });
+        }
+        if (String(merchantProfile._id) !== String(merchantId)) {
+          return res.status(403).send({
+            success: false,
+            message: 'Forbidden: You cannot ingest parcels for another merchant.',
+          });
+        }
+      }
+      resolvedMerchantId = merchantProfile._id as ObjectId;
+    } else if (merchantId) {
+      if (!ObjectId.isValid(String(merchantId))) {
+        return res.status(400).send({ success: false, message: 'Invalid merchant ID.' });
+      }
+      resolvedMerchantId = new ObjectId(String(merchantId));
+    }
 
-    await ParcelService.bulkIngestParcels(newParcels, req.user?.email as string);
+    const newParcels: Parcel[] = [];
+    for (const p of parcels) {
+      if (
+        !p?.parcelName ||
+        !p?.receiverName ||
+        !p?.receiverPhone ||
+        !p?.deliveryAddress ||
+        !p?.receiverDistrict
+      ) {
+        return res.status(400).send({
+          success: false,
+          message: 'Missing required parcel fields in bulk payload.',
+        });
+      }
+
+      const weightNum = Number(p.weight);
+      if (!Number.isFinite(weightNum) || weightNum <= 0) {
+        return res.status(400).send({
+          success: false,
+          message: 'Invalid parcel weight: must be a positive finite number.',
+        });
+      }
+
+      const codNum = p.codAmount !== undefined ? Number(p.codAmount) : 0;
+      if (!Number.isFinite(codNum) || codNum < 0) {
+        return res.status(400).send({
+          success: false,
+          message: 'Invalid COD amount: must be a non-negative finite number.',
+        });
+      }
+
+      const vehicle = p.requiredVehicle || 'bike';
+      if (!ALLOWED_VEHICLES.includes(vehicle)) {
+        return res.status(400).send({
+          success: false,
+          message: 'Invalid requiredVehicle.',
+        });
+      }
+
+      const { totalCost, riderEarning, adminProfit } = await ParcelService.calculateCost(
+        weightNum,
+        vehicle,
+      );
+
+      newParcels.push({
+        trackingId: `G2C-B-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+        parcelName: p.parcelName,
+        parcelType: p.parcelType || 'Package',
+        created_by: email,
+        creation_date: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        weight: weightNum,
+        parcelWeight: weightNum,
+        receiverName: p.receiverName,
+        receiverPhone: p.receiverPhone,
+        receiverPhoneNumber: p.receiverPhone,
+        deliveryAddress: p.deliveryAddress,
+        receiverDistrict: p.receiverDistrict,
+        receiverRegion: p.receiverDistrict,
+        senderName: req.user?.name || 'Merchant',
+        senderPhone: p.senderPhone || '',
+        cost: totalCost,
+        rider_earning: riderEarning,
+        admin_profit: adminProfit,
+        payment_status: 'unpaid' as const,
+        delivery_status: 'pending' as const,
+        requiredVehicle: vehicle,
+        merchantId: resolvedMerchantId,
+        codAmount: codNum,
+      } as Parcel);
+    }
+
+    await ParcelService.bulkIngestParcels(newParcels, email);
 
     res.status(201).send({
       success: true,
@@ -281,10 +454,20 @@ export const bulkIngestParcels = async (req: Request, res: Response) => {
 export const markDelivered = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const result = await ParcelService.markDelivered(id as string);
+    const email = req.user?.email;
+
+    const auth = await authorizeRiderOrAdminParcelAction(id as string, email, 'on_the_way');
+    if (auth.error) {
+      return res.status(auth.error.status).send({ success: false, message: auth.error.message });
+    }
+
+    const result = await ParcelService.markDelivered(id as string, auth.riderScope);
 
     if (result.modifiedCount === 0) {
-      return res.status(404).send({ success: false, message: 'Parcel not found' });
+      return res.status(409).send({
+        success: false,
+        message: 'Parcel status or assignment changed concurrently.',
+      });
     }
 
     res.send({ success: true, message: 'Parcel delivered successfully.' });

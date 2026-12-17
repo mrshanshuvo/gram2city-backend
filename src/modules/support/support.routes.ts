@@ -22,7 +22,13 @@ import {
 } from './support.controller';
 import { verifyFBToken, verifyAdmin } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
-import { reviewSchema, feedbackSchema } from './support.schema';
+import {
+  reviewSchema,
+  feedbackSchema,
+  createFaqSchema,
+  updateFaqSchema,
+  contactMessageSchema,
+} from './support.schema';
 
 const router = Router();
 
@@ -41,7 +47,7 @@ const chatUpload = multer({
 });
 
 // Contact Route
-router.post('/contact', submitContactMessage);
+router.post('/contact', validate(contactMessageSchema), submitContactMessage);
 
 // FAQ Routes
 
@@ -49,8 +55,8 @@ router.get('/faqs', getFAQs);
 router.patch('/faqs/:id/helpful', voteFAQHelpful);
 router.get('/faqs/categories', getFAQCategories);
 router.get('/faqs/admin', verifyFBToken, verifyAdmin, getAllFAQsAdmin);
-router.post('/faqs', verifyFBToken, verifyAdmin, createFAQ);
-router.patch('/faqs/:id', verifyFBToken, verifyAdmin, updateFAQ);
+router.post('/faqs', verifyFBToken, verifyAdmin, validate(createFaqSchema), createFAQ);
+router.patch('/faqs/:id', verifyFBToken, verifyAdmin, validate(updateFaqSchema), updateFAQ);
 router.delete('/faqs/:id', verifyFBToken, verifyAdmin, deleteFAQ);
 
 // Review Routes

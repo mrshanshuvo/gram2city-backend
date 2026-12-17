@@ -69,6 +69,46 @@ export const newsletterCollection = db.collection('newsletter');
 export const testimonialsCollection = db.collection<any>('testimonials');
 export const addressesCollection = db.collection<Address>('addresses');
 
+export const ensureCashoutIndexes = async (collection: Pick<typeof cashoutsCollection, 'createIndex'> = cashoutsCollection) => {
+  await collection.createIndex({ rider_email: 1, status: 1 });
+  await collection.createIndex(
+    { rider_email: 1 },
+    {
+      name: 'uniq_rider_initializing_cashout',
+      unique: true,
+      partialFilterExpression: { status: 'initializing' },
+    },
+  );
+  await collection.createIndex(
+    { reservation_token: 1 },
+    {
+      name: 'uniq_cashout_reservation_token',
+      unique: true,
+      sparse: true,
+    },
+  );
+  await collection.createIndex(
+    { rider_email: 1, idempotency_key: 1 },
+    {
+      name: 'uniq_rider_cashout_idempotency_key',
+      unique: true,
+      partialFilterExpression: { idempotency_key: { $type: 'string' } },
+    },
+  );
+};
+
+export const ensureSupportIndexes = async (
+  collection: Pick<typeof faqVotesCollection, 'createIndex'> = faqVotesCollection,
+) => {
+  await collection.createIndex(
+    { faqId: 1, identifier: 1 },
+    {
+      name: 'uniq_faq_vote_identifier',
+      unique: true,
+    },
+  );
+};
+
 // ─── DB Initialization (Mongoose + Indexing) ──────────────────────────────────
 export const initDB = async () => {
   try {
@@ -179,11 +219,12 @@ export const initDB = async () => {
     // 6. payments & cashouts
     await paymentCollection.createIndex({ parcelId: 1 });
     await paymentCollection.createIndex({ email: 1 });
-    await cashoutsCollection.createIndex({ rider_email: 1, status: 1 });
+    await ensureCashoutIndexes(cashoutsCollection);
 
-    // 7. reviews & notifications
+    // 7. reviews, notifications & faq_votes
     await reviewsCollection.createIndex({ rider_email: 1 });
     await notificationsCollection.createIndex({ email: 1, isRead: 1 });
+    await ensureSupportIndexes(faqVotesCollection);
 
     // 8. messages
     await messagesCollection.createIndex({ conversationId: 1, timestamp: 1 });
@@ -196,5 +237,6 @@ export const initDB = async () => {
     console.log('✅ Database indexes & Mongoose models initialized smoothly');
   } catch (error) {
     console.error('❌ Database indexing / Mongoose initialization failed:', error);
+    throw error;
   }
 };
