@@ -97,16 +97,51 @@ export const ensureCashoutIndexes = async (collection: Pick<typeof cashoutsColle
   );
 };
 
-export const ensureSupportIndexes = async (
-  collection: Pick<typeof faqVotesCollection, 'createIndex'> = faqVotesCollection,
-) => {
-  await collection.createIndex(
-    { faqId: 1, identifier: 1 },
-    {
-      name: 'uniq_faq_vote_identifier',
-      unique: true,
-    },
+type IndexDescriptor = {
+  name?: string;
+  key?: Record<string, unknown>;
+  unique?: boolean;
+  sparse?: boolean;
+  partialFilterExpression?: Record<string, unknown>;
+};
+
+const isFaqVoteKeyPattern = (key?: Record<string, unknown>): boolean => {
+  if (!key) return false;
+  const entries = Object.entries(key);
+  return (
+    entries.length === 2 &&
+    entries[0][0] === 'faqId' &&
+    entries[0][1] === 1 &&
+    entries[1][0] === 'identifier' &&
+    entries[1][1] === 1
   );
+};
+
+export const ensureSupportIndexes = async (
+  collection: Pick<typeof faqVotesCollection, 'createIndex'> &
+    Partial<Pick<typeof faqVotesCollection, 'indexes'>> = faqVotesCollection,
+) => {
+  if (typeof collection.indexes === 'function') {
+    const existingIndexes: IndexDescriptor[] = await collection.indexes();
+    const matchingIndex = existingIndexes.find((idx) => isFaqVoteKeyPattern(idx.key));
+
+    if (matchingIndex) {
+      const hasEquivalentOptions =
+        matchingIndex.unique === true &&
+        !matchingIndex.sparse &&
+        !matchingIndex.partialFilterExpression;
+
+      if (hasEquivalentOptions) {
+        return;
+      }
+
+      throw new Error(
+        `Conflicting faq_votes index "${matchingIndex.name ?? 'unknown'}" on { faqId: 1, identifier: 1 } does not satisfy the required unique constraint and requires manual migration`,
+      );
+    }
+  }
+
+  await collection.createIndex({ faqId: 1, identifier: 1 }, { unique: true });
 };
 
 // ─── DB Initialization (Mongoose + Indexing) ──────────────────────────────────

@@ -343,10 +343,7 @@ const faqVoteSchema = new Schema<FAQVote>(
   { timestamps: true, collection: 'faq_votes' },
 );
 
-faqVoteSchema.index(
-  { faqId: 1, identifier: 1 },
-  { name: 'uniq_faq_vote_identifier', unique: true },
-);
+faqVoteSchema.index({ faqId: 1, identifier: 1 }, { unique: true });
 
 // ─── 15. CMS Landing Schemas ─────────────────────────────────────────────────
 const bannerSchema = new Schema<BannerSlide>(
