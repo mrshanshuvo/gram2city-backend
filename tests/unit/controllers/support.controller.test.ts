@@ -46,6 +46,7 @@ import admin from 'firebase-admin';
 import { usersCollection } from '../../../src/db/db';
 import { uploadToCloudinary } from '../../../src/utils/upload';
 import { SupportService } from '../../../src/modules/support/support.service';
+import { generateJWT } from '../../../src/utils/jwt';
 import {
   feedbackSchema,
   reviewSchema,
@@ -171,7 +172,28 @@ describe('SupportController', () => {
       expect(resErr.status).toHaveBeenCalledWith(500);
     });
 
-    it('voteFAQHelpful uses Firebase email when valid token is provided, falls back to IP otherwise, and handles 400/200/500', async () => {
+    it('voteFAQHelpful uses custom JWT email without calling Firebase Admin, falls back to Firebase ID token, and falls back to IP for invalid/missing tokens', async () => {
+      const customJwt = generateJWT({ email: 'jwt-voter@gram2city.com', role: 'user' });
+      vi.mocked(SupportService.voteFAQHelpful).mockResolvedValueOnce({
+        success: true,
+        message: 'Thank you for your feedback!',
+      });
+      const resJwt = createMockRes();
+      await voteFAQHelpful(
+        {
+          params: { id: 'faq-1' },
+          ip: '10.0.0.10',
+          headers: { authorization: `Bearer ${customJwt}` },
+        } as unknown as Request,
+        resJwt,
+      );
+      expect(SupportService.voteFAQHelpful).toHaveBeenCalledWith('faq-1', 'jwt-voter@gram2city.com');
+      expect(admin.auth().verifyIdToken).not.toHaveBeenCalled();
+      expect(resJwt.send).toHaveBeenCalledWith({
+        success: true,
+        message: 'Thank you for your feedback!',
+      });
+
       vi.mocked(admin.auth().verifyIdToken).mockResolvedValueOnce({
         email: 'voter@gram2city.com',
       } as never);
@@ -211,6 +233,21 @@ describe('SupportController', () => {
       );
       expect(SupportService.voteFAQHelpful).toHaveBeenCalledWith('faq-1', '10.0.0.2');
       expect(resDup.status).toHaveBeenCalledWith(409);
+
+      vi.mocked(SupportService.voteFAQHelpful).mockResolvedValueOnce({
+        success: true,
+        message: 'Thank you for your feedback!',
+      });
+      const resAnon = createMockRes();
+      await voteFAQHelpful(
+        {
+          params: { id: 'faq-1' },
+          ip: '10.0.0.3',
+          headers: {},
+        } as unknown as Request,
+        resAnon,
+      );
+      expect(SupportService.voteFAQHelpful).toHaveBeenCalledWith('faq-1', '10.0.0.3');
 
       vi.mocked(SupportService.voteFAQHelpful).mockRejectedValueOnce(new Error('DB fail'));
       const res500 = createMockRes();

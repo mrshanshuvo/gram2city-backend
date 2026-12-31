@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import admin from 'firebase-admin';
 import { SupportService } from './support.service';
+import { verifyJWT } from '../../utils/jwt';
 import { FAQ, Review } from './support.interface';
 import { usersCollection } from '../../db/db';
 import { uploadToCloudinary } from '../../utils/upload';
@@ -40,13 +41,21 @@ export const voteFAQHelpful = async (req: Request, res: Response) => {
 
     const authHeader = req.headers.authorization;
     if (authHeader) {
-      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+      const token = authHeader
+        .replace(/^Bearer\s+/i, '')
+        .replace(/^Bearer\s+/i, '')
+        .trim();
       if (token) {
         try {
-          const decoded = await admin.auth().verifyIdToken(token);
-          if (decoded.email) identifier = decoded.email as string;
-        } catch (e) {
-          // Fallback to IP
+          const decodedJwt = verifyJWT(token);
+          if (decodedJwt.email) identifier = decodedJwt.email;
+        } catch {
+          try {
+            const decoded = await admin.auth().verifyIdToken(token);
+            if (decoded.email) identifier = decoded.email as string;
+          } catch {
+            // Fallback to IP for anonymous voting when token verification fails
+          }
         }
       }
     }
